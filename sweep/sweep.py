@@ -13,7 +13,7 @@ Subcommands (run from the repository root):
 
 Nothing here leases, files or pushes anything.
 """
-import argparse, collections, concurrent.futures, glob, os, re, signal, subprocess, sys, time
+import argparse, collections, concurrent.futures, glob, os, re, signal, subprocess, sys, threading, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "sweep", "out")
@@ -193,11 +193,27 @@ def parse(log, thms):
 
 
 REDS = {}
+BUILT, BUILD_LOCK = set(), threading.Lock()
+
+
+def ensure_built(fc, imports):
+    """Build the FormalConjectures modules a scratch file imports (a no-op when they are built already)."""
+    for line in imports:
+        mod = line.split(None, 1)[1].strip()
+        with BUILD_LOCK:
+            if mod in BUILT:
+                continue
+            BUILT.add(mod)
+            subprocess.run(["nice", "-n", "15", "lake", "build", mod], cwd=fc, capture_output=True, timeout=1800)
 
 
 def one(job):
     rid, names, fc, tactics, heartbeats, timeout, nice = job
     src, thms = scratch(rid, names, REDS, tactics, heartbeats)
+    try:
+        ensure_built(fc, fc_imports(rid, REDS))
+    except Exception:
+        pass
     work = os.path.join(OUT, "scratch")
     os.makedirs(work, exist_ok=True)
     path = os.path.join(work, "S_%s.lean" % module_name(rid)[-150:])
@@ -235,7 +251,7 @@ def run(args):
         sys.exit("set --fc or OMA_FC to the pinned formal-conjectures checkout")
     REDS.update(load()[0])
     tactics = [t for t in TACTICS if not args.tactics or t[0] in args.tactics.split(",")]
-    res_path = os.path.join(OUT, "results.tsv")
+    res_path = os.path.join(OUT, args.results)
     done = set()
     if os.path.exists(res_path) and not args.only:
         done = {line.split("\t")[0] for line in open(res_path, encoding="utf-8")}
@@ -281,10 +297,11 @@ def run(args):
 
 
 def hits(args):
-    for line in open(os.path.join(OUT, "results.tsv"), encoding="utf-8"):
-        f = line.rstrip("\n").split("\t")
-        if f[1] == "HIT":
-            print(f[0], f[2], sep="\t")
+    for path in sorted(glob.glob(os.path.join(OUT, "results*.tsv"))):
+        for line in open(path, encoding="utf-8"):
+            f = line.rstrip("\n").split("\t")
+            if f[1] == "HIT":
+                print(f[0], f[2], sep="\t")
 
 
 def emit(args):
@@ -316,6 +333,7 @@ if __name__ == "__main__":
     r.add_argument("--max-closing", type=int, default=3, help="only leaves whose tree closes with at most this many open leaves")
     r.add_argument("--only", help="comma-separated hypothesis ids to try regardless of status (self-test)")
     r.add_argument("--keep", action="store_true", help="keep scratch files and logs")
+    r.add_argument("--results", default="results.tsv", help="results file name under sweep/out (one per pass)")
     r.add_argument("--limit", type=int, default=0, help="stop after this many reduction files")
     r.add_argument("--tactics", help="comma-separated subset of tactic keys")
     r.add_argument("--skip", help="file of leaf-id prefixes to leave alone (leased or claimed by others)")
