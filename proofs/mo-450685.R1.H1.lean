@@ -98,7 +98,7 @@ theorem core (p1 p2 p3 q1 q2 q3 α β γ δ τ1 τ2 τ3 : ℝ)
     rw [← m23]; exact mul_lt_mul_of_pos_left e23 x23pos
   obtain ⟨W, hW⟩ : ∃ W : ℝ, W = x12 + x13 + x23 := ⟨_, rfl⟩
   have Wpos : 0 < W := by rw [hW]; linarith
-  have Wbd : W * (s * t) < c * (τ1 - τ3) := by rw [hW]; nlinarith
+  have Wbd : W * (s * t) < c * (τ1 - τ3) := by rw [hW]; linarith only [b12, b13, b23]
   -- the denominator
   obtain ⟨P, hP⟩ : ∃ P : ℝ, P = (p1 + p2) * (p2 + p3) * ((q1 + q2) * (q2 + q3)) := ⟨_, rfl⟩
   have Pbd : 16 * (s * t) ^ 2 < P := by
@@ -234,12 +234,16 @@ theorem real_bound (a1 a2 a3 b1 b2 b3 m11 m12 m13 m21 m22 m23 m31 m32 m33 : ℝ)
   have low : a3 ^ 3 * (b1 * b2 * b3) < M ^ 2 := by
     rw [hM2]
     have h1 : 0 < a3 ^ 2 * (b1 * b2 + b1 * b3 + b2 * b3) + a3 * (b1 + b2 + b3) + 1 := by positivity
-    nlinarith
+    have h2 : (a3 * b1 + 1) * (a3 * b2 + 1) * (a3 * b3 + 1) = a3 ^ 3 * (b1 * b2 * b3) +
+        (a3 ^ 2 * (b1 * b2 + b1 * b3 + b2 * b3) + a3 * (b1 + b2 + b3) + 1) := by ring
+    linarith
   have low3 : (a3 ^ 3 * (b1 * b2 * b3)) ^ 3 < (M ^ 2) ^ 3 :=
     pow_lt_pow_left₀ low (by positivity) (by norm_num)
-  have Dsq : 0 < D ^ 2 := by positivity
+  have Dsq : 0 < D ^ 2 := by
+    rw [sq]
+    exact mul_pos_of_neg_of_neg Dneg Dneg
   have fin : 256 * (a1 * a2 * a3 * b1 * b2 * b3) ^ 3 * D ^ 2 * a3 ^ 6 < Δ ^ 2 * a3 ^ 6 := by
-    have h1 : 0 < 256 * (a1 * a2) ^ 3 * D ^ 2 := by positivity
+    have h1 : 0 < 256 * (a1 * a2) ^ 3 * D ^ 2 := mul_pos (by positivity) Dsq
     have h2 := mul_lt_mul_of_pos_left low3 h1
     calc 256 * (a1 * a2 * a3 * b1 * b2 * b3) ^ 3 * D ^ 2 * a3 ^ 6
         = 256 * (a1 * a2) ^ 3 * D ^ 2 * (a3 ^ 3 * (b1 * b2 * b3)) ^ 3 := by ring
@@ -328,7 +332,7 @@ theorem int_bound (a1 a2 a3 b1 b2 b3 m11 m12 m13 m21 m22 m23 m31 m32 m33 : ℕ)
   have Dle : D ≤ -2 := by
     obtain ⟨k, hk⟩ := hev
     omega
-  have D4 : (4 : ℤ) ≤ D ^ 2 := by nlinarith
+  have D4 : (4 : ℤ) ≤ D ^ 2 := by nlinarith only [Dle, sq_nonneg (D + 2)]
   have D4R : (4 : ℝ) ≤ (D : ℝ) ^ 2 := by exact_mod_cast D4
   have Ppos : (0 : ℝ) < ((a1 : ℝ) * (a2 : ℝ) * (a3 : ℝ) * (b1 : ℝ) * (b2 : ℝ) * (b3 : ℝ)) ^ 3 := by
     have q1 : (0 : ℝ) < (a1 : ℝ) := by exact_mod_cast ha1
