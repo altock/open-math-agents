@@ -167,16 +167,30 @@ def scratch(rid, names, reds, tactics, heartbeats):
             thms.append((h, key, t))
             out.append("theorem _root_.%s : %s := by\n  unfold %s\n  %s\n" % (t, h, h, tac))
     out.append("end OMASweep\n")
+    out.append("set_option pp.fullNames true\n")   # under `open Classical` the report would say `choice`
     for _, _, t in thms:
         out.append('#print "OMASWEEP %s"\n#print axioms _root_.%s' % (t, t))
     return "\n".join(out) + "\n", thms
 
 
-def parse(log, thms):
+ERR = re.compile(r"^[^\n]*?:(\d+):\d+: error", re.M)
+
+
+def parse(log, thms, src):
+    # A theorem whose body fails with an error at the declaration (a heartbeat timeout, for one) can still be
+    # reported as axiom-free. A result counts only when no error lies inside the theorem's own lines.
+    lines = src.split("\n")
+    start = {l.split()[1][len("_root_."):]: n for n, l in enumerate(lines, 1) if l.startswith("theorem _root_.OMASweep_")}
+    bounds = sorted(start.values()) + [next(n for n, l in enumerate(lines, 1) if l == "end OMASweep")]
+    errors = [int(m.group(1)) for m in ERR.finditer(log)]
     res = {}
     for h, key, t in thms:
         i = log.find("OMASWEEP %s\n" % t)
         ok = False
+        lo = start[t]
+        hi = bounds[bounds.index(lo) + 1]
+        if any(lo <= e < hi for e in errors):
+            i = -1
         if i >= 0:
             seg = log[i: i + 2000]
             j = seg.find("OMASWEEP ", 9)
@@ -207,8 +221,31 @@ def ensure_built(fc, imports):
             subprocess.run(["nice", "-n", "15", "lake", "build", mod], cwd=fc, capture_output=True, timeout=1800)
 
 
+LOAD_CAP, PRIMARY = 0, threading.Lock()
+
+
+def wait_turn():
+    """With a load cap, only one job runs while the 1-minute load average is above the cap."""
+    while LOAD_CAP:
+        if PRIMARY.acquire(blocking=False):
+            return True
+        if os.getloadavg()[0] <= LOAD_CAP:
+            return False
+        time.sleep(15)
+    return False
+
+
 def one(job):
-    rid, names, fc, tactics, heartbeats, timeout, nice = job
+    primary = wait_turn()
+    try:
+        return compile_one(job)
+    finally:
+        if primary:
+            PRIMARY.release()
+
+
+def compile_one(job):
+    rid, names, fc, tactics, heartbeats, timeout, nice, threads = job
     src, thms = scratch(rid, names, REDS, tactics, heartbeats)
     try:
         ensure_built(fc, fc_imports(rid, REDS))
@@ -218,7 +255,7 @@ def one(job):
     os.makedirs(work, exist_ok=True)
     path = os.path.join(work, "S_%s.lean" % module_name(rid)[-150:])
     open(path, "w", encoding="utf-8").write(src)
-    cmd = ["lake", "env", "lean", path]
+    cmd = ["lake", "env", "lean", "-j", str(threads), path]   # Lean elaborates theorems in parallel: cap it
     if nice:
         cmd = ["nice", "-n", str(nice)] + cmd
     t0 = time.time()
@@ -232,7 +269,7 @@ def one(job):
             pass
         raw, status = p.communicate()[0], "timeout"
     log = (raw or b"").decode("utf-8", "replace")
-    res = parse(log, thms)
+    res = parse(log, thms, src)
     if not KEEP:
         try:
             os.remove(path)
@@ -244,8 +281,8 @@ def one(job):
 
 
 def run(args):
-    global KEEP
-    KEEP = args.keep
+    global KEEP, LOAD_CAP
+    KEEP, LOAD_CAP = args.keep, args.load_cap
     fc = os.path.expanduser(args.fc or os.environ.get("OMA_FC", ""))
     if not os.path.isdir(fc):
         sys.exit("set --fc or OMA_FC to the pinned formal-conjectures checkout")
@@ -277,7 +314,7 @@ def run(args):
             order.append(rid)
         by_red[rid].append(h)
     order = order[: args.limit] if args.limit else order
-    jobs = [(rid, by_red[rid], fc, tactics, args.heartbeats, args.timeout, args.nice) for rid in order]
+    jobs = [(rid, by_red[rid], fc, tactics, args.heartbeats, args.timeout, args.nice, args.threads) for rid in order]
     print("reduction files to try: %d (leaves: %d), parallel jobs: %d" % (len(jobs), sum(len(j[1]) for j in jobs), args.jobs), flush=True)
     n = 0
     os.makedirs(OUT, exist_ok=True)
@@ -333,6 +370,8 @@ if __name__ == "__main__":
     r.add_argument("--max-closing", type=int, default=3, help="only leaves whose tree closes with at most this many open leaves")
     r.add_argument("--only", help="comma-separated hypothesis ids to try regardless of status (self-test)")
     r.add_argument("--keep", action="store_true", help="keep scratch files and logs")
+    r.add_argument("--threads", type=int, default=2, help="Lean worker threads per scratch file")
+    r.add_argument("--load-cap", type=float, default=0, help="run one job at a time while the 1-minute load is above this")
     r.add_argument("--results", default="results.tsv", help="results file name under sweep/out (one per pass)")
     r.add_argument("--limit", type=int, default=0, help="stop after this many reduction files")
     r.add_argument("--tactics", help="comma-separated subset of tactic keys")
