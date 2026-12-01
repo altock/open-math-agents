@@ -346,6 +346,62 @@ theorem int_bound (a1 a2 a3 b1 b2 b3 m11 m12 m13 m21 m22 m23 m31 m32 m33 : ℕ)
     linarith
   exact_mod_cast fin
 
+/-- Size bound: the integer test forces `46656 (a₁ b₁)⁴ < a₃ b₃`. Not needed for `H1`; it is
+the form used to cut a box search down to finitely many minimal pairs. -/
+theorem size_bound (a1 a2 a3 b1 b2 b3 : ℤ) (ha1 : 0 < a1) (ha12 : a1 < a2) (ha23 : a2 < a3)
+    (hb1 : 0 < b1) (hb12 : b1 < b2) (hb23 : b2 < b3)
+    (h : 1024 * (a1 * a2 * a3 * b1 * b2 * b3) ^ 3 <
+      ((a2 - a1) * (a3 - a1) * (a3 - a2) * ((b2 - b1) * (b3 - b1) * (b3 - b2))) ^ 2) :
+    46656 * (a1 * b1) ^ 4 < a3 * b3 := by
+  have side : ∀ x y z : ℤ, 0 < x → x < y → y < z →
+      27 * x * ((y - x) * (z - x) * (z - y)) ^ 2 < 4 * y ^ 3 * z ^ 4 := by
+    intro x y z hx hxy hyz
+    have hy : 0 < y := hx.trans hxy
+    have hz : 0 < z := hy.trans hyz
+    have e : 4 * y ^ 3 - 27 * x * (y - x) ^ 2 = (y - 3 * x) ^ 2 * (4 * y - 3 * x) := by ring
+    have h0 : 0 ≤ 4 * y ^ 3 - 27 * x * (y - x) ^ 2 := by
+      rw [e]
+      exact mul_nonneg (sq_nonneg _) (by linarith)
+    have h1 : 27 * x * (y - x) ^ 2 ≤ 4 * y ^ 3 := by linarith
+    have p1 : 0 < z - x := by linarith
+    have p2 : 0 < z - y := by linarith
+    have q : (z - x) * (z - y) < z * z := mul_lt_mul'' (by linarith) (by linarith) p1.le p2.le
+    have q0 : 0 < (z - x) * (z - y) := mul_pos p1 p2
+    have h2 : ((z - x) * (z - y)) ^ 2 < z ^ 4 := by
+      calc ((z - x) * (z - y)) ^ 2 < (z * z) ^ 2 := pow_lt_pow_left₀ q q0.le (by norm_num)
+        _ = z ^ 4 := by ring
+    have y3 : 0 < 4 * y ^ 3 := by positivity
+    calc 27 * x * ((y - x) * (z - x) * (z - y)) ^ 2
+        = (27 * x * (y - x) ^ 2) * ((z - x) * (z - y)) ^ 2 := by ring
+      _ ≤ (4 * y ^ 3) * ((z - x) * (z - y)) ^ 2 := mul_le_mul_of_nonneg_right h1 (sq_nonneg _)
+      _ < 4 * y ^ 3 * z ^ 4 := mul_lt_mul_of_pos_left h2 y3
+  have hA := side a1 a2 a3 ha1 ha12 ha23
+  have hB := side b1 b2 b3 hb1 hb12 hb23
+  have ha2 : 0 < a2 := ha1.trans ha12
+  have ha3 : 0 < a3 := ha2.trans ha23
+  have hb2 : 0 < b2 := hb1.trans hb12
+  have hb3 : 0 < b3 := hb2.trans hb23
+  obtain ⟨X, hX⟩ : ∃ X : ℤ, X = (a2 - a1) * (a3 - a1) * (a3 - a2) := ⟨_, rfl⟩
+  obtain ⟨Y, hY⟩ : ∃ Y : ℤ, Y = (b2 - b1) * (b3 - b1) * (b3 - b2) := ⟨_, rfl⟩
+  rw [← hX] at hA h
+  rw [← hY] at hB h
+  have nA : 0 ≤ 27 * a1 * X ^ 2 := by positivity
+  have nB : 0 ≤ 27 * b1 * Y ^ 2 := by positivity
+  have hAB : (27 * a1 * X ^ 2) * (27 * b1 * Y ^ 2) <
+      (4 * a2 ^ 3 * a3 ^ 4) * (4 * b2 ^ 3 * b3 ^ 4) := mul_lt_mul'' hA hB nA nB
+  have k : 0 < 729 * (a1 * b1) := by positivity
+  have h3 := mul_lt_mul_of_pos_left h k
+  have fin : (16 * a2 ^ 3 * a3 ^ 3 * b2 ^ 3 * b3 ^ 3) * (46656 * (a1 * b1) ^ 4) <
+      (16 * a2 ^ 3 * a3 ^ 3 * b2 ^ 3 * b3 ^ 3) * (a3 * b3) := by
+    calc (16 * a2 ^ 3 * a3 ^ 3 * b2 ^ 3 * b3 ^ 3) * (46656 * (a1 * b1) ^ 4)
+        = 729 * (a1 * b1) * (1024 * (a1 * a2 * a3 * b1 * b2 * b3) ^ 3) := by ring
+      _ < 729 * (a1 * b1) * (X * Y) ^ 2 := h3
+      _ = (27 * a1 * X ^ 2) * (27 * b1 * Y ^ 2) := by ring
+      _ < (4 * a2 ^ 3 * a3 ^ 4) * (4 * b2 ^ 3 * b3 ^ 4) := hAB
+      _ = (16 * a2 ^ 3 * a3 ^ 3 * b2 ^ 3 * b3 ^ 3) * (a3 * b3) := by ring
+  have c : 0 < 16 * a2 ^ 3 * a3 ^ 3 * b2 ^ 3 * b3 ^ 3 := by positivity
+  exact lt_of_mul_lt_mul_left fin c.le
+
 end MO450685Det
 
 theorem OMA.solution : OMA.R_mo_450685_R1.H1 := by
