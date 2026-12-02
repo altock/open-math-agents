@@ -148,6 +148,39 @@ def fc_imports(rid, reds):
     return seen
 
 
+STATEMENTS = {}
+
+
+def statement_files():
+    """Module name (S_<id>, as tools/check.sh names it) -> statement file."""
+    if not STATEMENTS:
+        for f in glob.glob(os.path.join(ROOT, "statements", "*.lean")):
+            STATEMENTS["S_" + re.sub(r"[^A-Za-z0-9]", "_", os.path.basename(f)[:-5])] = f
+    return STATEMENTS
+
+
+def statement_text(rid, reds):
+    """Statement modules imported by the reduction or by the reductions above it, inlined without their imports.
+
+    Statement files import only Mathlib, so their text can stand in for the import in a scratch file.
+    """
+    seen, parts, node = set(), [], rid
+    while node:
+        f = reds.get(node)
+        if f and os.path.exists(f):
+            for line in open(f, encoding="utf-8", errors="replace"):
+                m = re.match(r"import OMAStatements\.(\S+)", line)
+                if m and m.group(1) not in seen:
+                    seen.add(m.group(1))
+                    src = statement_files().get(m.group(1))
+                    if src:
+                        text = open(src, encoding="utf-8", errors="replace").read()
+                        parts.append("\n".join(l for l in text.split("\n") if not l.startswith("import ")))
+        m = re.match(r"(.*\.R\d+)\.H\d+\.R\d+$", node)
+        node = m.group(1) if m else None
+    return parts
+
+
 def scratch(rid, names, reds, tactics, heartbeats):
     text = open(reds[rid], encoding="utf-8", errors="replace").read()
     last = None
@@ -155,7 +188,7 @@ def scratch(rid, names, reds, tactics, heartbeats):
         last = m
     body = text[: block_end(text, last.start())]
     kept = [l for l in body.split("\n") if not l.startswith("import ")]
-    out = ["import Mathlib"] + fc_imports(rid, reds) + kept
+    out = ["import Mathlib"] + fc_imports(rid, reds) + statement_text(rid, reds) + kept
     out.append("\nsection OMASweep\nset_option maxHeartbeats %d\n" % heartbeats)
     thms = []
     for h in names:
