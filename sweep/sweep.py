@@ -264,7 +264,8 @@ def wait_turn():
             return True
         if os.getloadavg()[0] <= LOAD_CAP:
             return False
-        time.sleep(15)
+        if PRIMARY.acquire(timeout=15):      # blocking, so a waiting job gets the next turn and is not starved
+            return True
     return False
 
 
